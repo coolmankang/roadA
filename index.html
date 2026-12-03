@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>스마트 배송 재배차 관제 시스템</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 카카오맵 SDK (services 라이브러리 필수) -->
+    <script type="text/javascript" src="//dapi.kakao.com/v2/maps/sdk.js?appkey=YOUR_APP_KEY&libraries=services"></script>
+    <style>
+        .page { min-height: 100vh; display: none; }
+        .page.active { display: block; }
+        #map { width: 100%; height: 380px; border-radius: 1rem; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800">
+
+    <!-- 1. 로그인 페이지 -->
+    <div id="loginPage" class="page active flex flex-col justify-center p-6">
+        <div class="max-w-sm mx-auto w-full bg-white p-8 rounded-3xl shadow-xl text-center">
+            <div class="inline-block bg-blue-50 text-blue-600 font-black text-xs px-3 py-1 rounded-full mb-3">DISPATCH PRO</div>
+            <h1 class="text-2xl font-black text-slate-900 mb-1">스마트 배송 관제</h1>
+            <p class="text-slate-400 text-xs mb-8">카톡 배차 취합 · 지도 관제 · 기사별 재배차</p>
+            <div class="space-y-3">
+                <select id="branch" class="w-full p-3.5 bg-slate-100 rounded-xl text-sm font-bold outline-none">
+                    <option>대구·경북 본부</option>
+                    <option>구미·김천 권역</option>
+                    <option>양산·경남 권역</option>
+                </select>
+                <input id="userName" type="text" value="강래운 관리자" placeholder="관리자 성함" class="w-full p-3.5 bg-slate-100 rounded-xl text-sm font-bold outline-none">
+                <button onclick="showPage('mainPage')" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-bold shadow-lg transition">관제 시스템 시작</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 2. 메인 관제 페이지 -->
+    <div id="mainPage" class="page pb-24">
+        <nav class="bg-[#004193] text-white p-4 sticky top-0 z-50 flex justify-between items-center shadow-md">
+            <div>
+                <h1 class="font-bold text-base">배송 재배차 관제</h1>
+                <p id="branchLabel" class="text-[10px] text-blue-200"></p>
+            </div>
+            <div class="flex items-center gap-2">
+                <span id="totalBadge" class="text-xs bg-amber-400 text-slate-900 font-black px-2.5 py-1 rounded-full">총 0건</span>
+                <span id="userInfo" class="text-xs bg-white/20 px-2.5 py-1 rounded-lg"></span>
+            </div>
+        </nav>
+
+        <div class="max-w-3xl mx-auto p-4 space-y-4">
+            
+            <!-- 카톡 텍스트 일괄 입력 영역 -->
+            <div class="bg-white p-4 rounded-2xl shadow-sm">
+                <div class="flex justify-between items-center mb-2">
+                    <h3 class="text-sm font-bold text-slate-700">1. 카톡 배차 내역 붙여넣기</h3>
+                    <button onclick="loadSampleData()" class="text-[11px] text-blue-600 font-bold underline">예시 데이터 넣기</button>
+                </div>
+                <textarea id="rawText" rows="5" placeholder="카카오톡 단톡방에서 복사한 배차 내역을 그대로 붙여넣으세요..." class="w-full p-3 bg-slate-50 rounded-xl text-xs border border-slate-200 outline-none focus:ring-2 focus:ring-blue-500 leading-relaxed"></textarea>
+                <div class="flex gap-2 mt-2">
+                    <button onclick="parseKakaoText()" class="flex-1 bg-blue-600 text-white py-3 rounded-xl font-bold text-sm shadow-sm active:scale-[0.99]">자동 분석 및 지도 표시</button>
+                    <button onclick="clearAllData()" class="px-4 bg-slate-200 text-slate-600 py-3 rounded-xl font-bold text-xs">초기화</button>
+                </div>
+            </div>
+
+            <!-- 카카오맵 관제 영역 -->
+            <div class="bg-white p-3 rounded-2xl shadow-sm">
+                <div id="map" class="bg-slate-200 flex items-center justify-center text-xs text-slate-500">
+                    지도 로딩 중... (API 키 확인 필요)
+                </div>
+                <div class="flex flex-wrap justify-between items-center gap-2 pt-3 px-1 text-[11px] font-bold">
+                    <div class="flex gap-3">
+                        <span class="flex items-center"><span class="w-2.5 h-2.5 bg-orange-500 rounded-full mr-1"></span>인덕션</span>
+                        <span class="flex items-center"><span class="w-2.5 h-2.5 bg-blue-500 rounded-full mr-1"></span>정수기</span>
+                        <span class="flex items-center"><span class="w-2.5 h-2.5 bg-purple-600 rounded-full mr-1"></span>인+정 복합</span>
+                        <span class="flex items-center"><span class="w-2.5 h-2.5 bg-emerald-500 rounded-full mr-1"></span>후드/기타</span>
+                    </div>
+                    <span id="mapStatus" class="text-slate-400 font-normal">핀을 클릭하면 상세정보가 표시됩니다</span>
+                </div>
+            </div>
+
+            <!-- 기사 설정 및 필터/카톡 공유 바 -->
+            <div class="bg-white p-4 rounded-2xl shadow-sm space-y-3">
+                <div class="flex justify-between items-center">
+                    <h3 class="text-sm font-bold text-slate-700">2. 기사별 재배차 현황</h3>
+                    <button onclick="addDriver()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-2.5 py-1 rounded-lg">+ 기사 추가</button>
+                </div>
+
+                <!-- 기사 필터 탭 (가로 스크롤) -->
+                <div id="driverTabs" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                    <!-- JS로 동적 생성 -->
+                </div>
+
+                <!-- 선택된 기사 카톡 전송용 복사 버튼 -->
+                <div class="bg-amber-50 border border-amber-200 p-3 rounded-xl flex justify-between items-center">
+                    <div>
+                        <p id="copyTargetLabel" class="text-xs font-bold text-amber-900">전체 배차 목록 카톡 공유</p>
+                        <p class="text-[10px] text-amber-700">버튼을 누르면 카톡에 바로 붙여넣을 양식으로 복사됩니다</p>
+                    </div>
+                    <button onclick="copyForKakao()" class="bg-[#FEE500] hover:bg-yellow-400 text-[#191919] px-3.5 py-2 rounded-lg text-xs font-black shadow-sm shrink-0">
+                        카톡 문구 복사
+                    </button>
+                </div>
+            </div>
+
+            <!-- 배송 카드 리스트 -->
+            <div id="deliveryList" class="space-y-2.5"></div>
+        </div>
+
+        <!-- 하단 네비게이션 -->
+        <div class="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-2.5 flex justify-around text-[11px] font-bold text-slate-400 z-40">
+            <button onclick="window.scrollTo({top:0, behavior:'smooth'})" class="text-blue-600">▲ 맨위로</button>
+            <button onclick="fitMapBounds()">지도 전체보기</button>
+            <button onclick="copyAllGroupedByDriver()">기사별 전체복사</button>
+            <button onclick="location.reload()">로그아웃</button>
+        </div>
+    </div>
+
+    <script>
+        let map = null;
+        let ps = null; // 카카오 장소 키워드 검색 객체
+        let markers = [];
+        let infowindows = [];
+        let bounds = null;
+
+        // 상태 데이터
+        let deliveries = [];
+        let drivers = ['미배정', '김기사', '이기사', '박기사', '최기사'];
+        let selectedDriverFilter = '전체';
+
+        // 페이지 전환
+        function showPage(pageId) {
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            document.getElementById(pageId).classList.add('active');
+            
+            if (pageId === 'mainPage') {
+                document.getElementById('userInfo').innerText = document.getElementById('userName').value || '관리자';
+                document.getElementById('branchLabel').innerText = document.getElementById('branch').value;
+                setTimeout(initMap, 200);
+                loadFromStorage();
+            }
+        }
+
+        // 카카오맵 초기화
+        function initMap() {
+            if (typeof kakao === 'undefined' || !kakao.maps) {
+                document.getElementById('map').innerHTML = '<div class="p-4 text-center text-red-500 font-bold">카카오맵 API 키를 입력하면 지도가 표시됩니다.<br><span class="text-xs font-normal text-slate-500">(파싱 및 재배차 기능은 지도 없이도 정상 작동합니다)</span></div>';
+                return;
+            }
+            const container = document.getElementById('map');
+            container.innerHTML = '';
+            const options = { center: new kakao.maps.LatLng(35.8714, 128.6014), level: 8 };
+            map = new kakao.maps.Map(container, options);
+            ps = new kakao.maps.services.Places();
+            if (deliveries.length > 0) renderAll();
+        }
+
+        // 실제 카톡 양식 스마트 파서
+        function parseKakaoText() {
+            const raw = document.getElementById('rawText').value;
+            if (!raw.trim()) return alert('카톡에서 복사한 텍스트를 붙여넣어 주세요.');
+
+            const lines = raw.split('\n').map(l => l.trim()).filter(l => l !== '');
+            const parsedItems = [];
+            
+            let pendingNumbers = [];
+            let pendingTypes = [];
+            let pendingNotes = [];
+            let pendingAddress = '';
+
+            // 8~11자리 숫자 추출 정규식 (납품번호)
+            const orderNumRegex = /\b\d{8,12}\b/g;
+
+            lines.forEach(line => {
+                // 1) "거창 1", "동구 3" 같은 권역 요약 헤더 무시
+                if (/^[가-힣]{2,4}\s*\d{1,2}$/.test(line)) return;
+
+                const foundNums = line.match(orderNumRegex);
+                const textWithoutNums = line.replace(orderNumRegex, '').trim();
+
+                // 제품 및 작업유형 분석 함수
+                const extractMeta = (txt) => {
+                    let types = [];
+                    let notes = [];
+
+                    // 복합 및 개별 제품 판별
+                    if (txt.includes('인정')) { types.push('인덕션', '정수기'); }
+                    else {
+                        if (/(^|\s|사전|재설치|철거|회수)인($|\s|덕션|철거|회수)/.test(txt) || txt === '인') types.push('인덕션');
+                        if (/(^|\s|사전|재설치|철거|회수)정($|\s|수기|철거|회수)/.test(txt) || txt === '정') types.push('정수기');
+                    }
+                    if (txt.includes('후드')) types.push('후드');
+                    if (/tv|TV|티비/.test(txt)) types.push('TV');
+
+                    // 작업 상태/메모 추출
+                    if (txt.includes('철거')) notes.push('철거');
+                    if (txt.includes('사전')) notes.push('사전방문');
+                    if (txt.includes('재설치')) notes.push('재설치');
+                    if (txt.includes('회수교환')) notes.push('회수교환');
+                    else if (txt.includes('회수만') || txt.includes('회수')) notes.push('회수');
+                    if (txt.includes('일체형')) notes.push('일체형');
+                    
+                    // 괄호 안 특이사항 추출
+                    const parenMatch = txt.match(/\(([^)]+)\)/);
+                    if (parenMatch) notes.push(parenMatch[1]);
+
+                    return { types, notes };
+                };
+
+                // 주소 여부 판별 (시/구/동/읍/아파트/단지/마을/층/차 등 건물명 포함)
+                const isAddressLine = (txt) => {
+                    const cleaned = txt
+                        .replace(/\(.*\)/g, '')
+                        .replace(/(후드일체형사전방문|회수교환|회수만|사전정|정철거|인철거|재설치|철거|사전|인정|인덕션|정수기|후드|TV|tv)/g, '')
+                        .replace(/(^|\s)[인정]($|\s)/g, ' ')
+                        .trim();
+                    return cleaned.length >= 3;
+                };
+
+                const cleanAddress = (txt) => {
+                    return txt
+                        .replace(/\(.*\)/g, '')
+                        .replace(/(후드일체형사전방문|회수교환|회수만|사전정|정철거|인철거|재설치|철거|사전|인정|인덕션|정수기|후드|TV|tv)/g, '')
+                        .replace(/(^|\s)[인정]($|\s)/g, ' ')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                };
+
+                // 케이스 1: 납품번호가 포함된 줄
+                if (foundNums) {
+                    // 이미 주소가 먼저 나와 있었다면 이전 건 마무리 (패턴 B: 주소 위 / 번호 아래)
+                    if (pendingAddress && pendingNumbers.length > 0) {
+                        parsedItems.push(createDeliveryObj(pendingNumbers, pendingAddress, pendingTypes, pendingNotes));
+                        pendingNumbers = []; pendingTypes = []; pendingNotes = []; pendingAddress = '';
+                    }
+
+                    pendingNumbers.push(...foundNums);
+                    const meta = extractMeta(textWithoutNums);
+                    pendingTypes.push(...meta.types);
+                    pendingNotes.push(...meta.notes);
+
+                    // 만약 같은 줄에 주소까지 같이 적혀있는 경우
+                    if (isAddressLine(textWithoutNums)) {
+                        pendingAddress = cleanAddress(textWithoutNums);
+                        parsedItems.push(createDeliveryObj(pendingNumbers, pendingAddress, pendingTypes, pendingNotes));
+                        pendingNumbers = []; pendingTypes = []; pendingNotes = []; pendingAddress = '';
+                    } else if (pendingAddress) {
+                        // 윗줄에 주소가 먼저 있었고 아랫줄에 번호가 나온 경우 완성
+                        parsedItems.push(createDeliveryObj(pendingNumbers, pendingAddress, pendingTypes, pendingNotes));
+                        pendingNumbers = []; pendingTypes = []; pendingNotes = []; pendingAddress = '';
+                    }
+                } 
+                // 케이스 2: 번호가 없는 줄 (주소 줄 또는 회수 메모 줄)
+                else {
+                    const meta = extractMeta(line);
+                    pendingTypes.push(...meta.types);
+                    pendingNotes.push(...meta.notes);
+
+                    if (isAddressLine(line)) {
+                        // 이미 주소가 차있다면 기존 건 저장
+                        if (pendingAddress) {
+                            parsedItems.push(createDeliveryObj(pendingNumbers, pendingAddress, pendingTypes, pendingNotes));
+                            pendingNumbers = []; pendingTypes = []; pendingNotes = []; pendingAddress = '';
+                        }
+                        pendingAddress = cleanAddress(line);
+
+                        // 번호가 이미 대기 중이었다면 (패턴 A: 번호 위 / 주소 아래) 즉시 1건 완성!
+                        if (pendingNumbers.length > 0) {
+                            parsedItems.push(createDeliveryObj(pendingNumbers, pendingAddress, pendingTypes, pendingNotes));
+                            pendingNumbers = []; pendingTypes = []; pendingNotes = []; pendingAddress = '';
+                        }
+                    }
+                }
+            });
+
+            // 남은 데이터 처리
+            if (pendingAddress || pendingNumbers.length > 0) {
+                parsedItems.push(createDeliveryObj(pendingNumbers, pendingAddress || '주소 미확인', pendingTypes, pendingNotes));
+            }
+
+            if (parsedItems.length === 0) {
+                return alert('인식된 배송 건이 없습니다. 텍스트 형식을 확인해주세요.');
+            }
+
+            deliveries = parsedItems;
+            selectedDriverFilter = '전체';
+            saveToStorage();
+            renderAll();
+        }
+
+        function createDeliveryObj(nums, address, types, notes) {
+            const uniqueTypes = [...new Set(types)];
+            const uniqueNotes = [...new Set(notes)];
+            return {
+                id: 'DEL_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+                orderNums: nums.length > 0 ? nums : ['번호없음'],
+                address: address,
+                products: uniqueTypes.length > 0 ? uniqueTypes : ['기타'],
+                notes: uniqueNotes,
+                driver: '미배정',
+                lat: null,
+                lng: null
+            };
+        }
+
+        // 전체 화면 렌더링 (탭 + 리스트 + 지도)
+        function renderAll() {
+            document.getElementById('totalBadge').innerText = `총 ${deliveries.length}건`;
+            renderDriverTabs();
+            renderList();
+            renderMarkers();
+        }
+
+        // 기사별 필터 탭 렌더링
+        function renderDriverTabs() {
+            const container = document.getElementById('driverTabs');
+            const allTabs = ['전체', ...drivers];
+            
+            container.innerHTML = allTabs.map(drv => {
+                const count = drv === '전체' 
+                    ? deliveries.length 
+                    : deliveries.filter(d => d.driver === drv).length;
+                const isActive = selectedDriverFilter === drv;
+                
+                return `
+                    <button onclick="setDriverFilter('${drv}')" 
+                        class="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition flex items-center gap-1
+                        ${isActive ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+                        <span>${drv}</span>
+                        <span class="text-[10px] px-1.5 py-0.2 rounded-full ${isActive ? 'bg-white/25 text-white' : 'bg-white text-slate-500'}">${count}</span>
+                    </button>
+                `;
+            }).join('');
+
+            document.getElementById('copyTargetLabel').innerText = 
+                selectedDriverFilter === '전체' ? '전체 배차 목록 카톡 공유' : `[${selectedDriverFilter}] 배차 목록 카톡 공유`;
+        }
+
+        function setDriverFilter(drv) {
+            selectedDriverFilter = drv;
+            renderDriverTabs();
+            renderList();
+            renderMarkers();
+        }
+
+        // 배송 카드 리스트 렌더링
+        function renderList() {
+            const container = document.getElementById('deliveryList');
+            const filtered = selectedDriverFilter === '전체' 
+                ? deliveries 
+                : deliveries.filter(d => d.driver === selectedDriverFilter);
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="bg-white p-8 rounded-2xl text-center text-xs text-slate-400">해당 조건의 배차 내역이 없습니다.</div>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map((item, idx) => {
+                // 제품 배지 스타일
+                const prodBadges = item.products.map(p => {
+                    let cls = 'bg-slate-100 text-slate-700';
+                    if (p === '인덕션') cls = 'bg-orange-100 text-orange-700';
+                    else if (p === '정수기') cls = 'bg-blue-100 text-blue-700';
+                    else if (p === '후드') cls = 'bg-emerald-100 text-emerald-700';
+                    else if (p === 'TV') cls = 'bg-red-100 text-red-700';
+                    return `<span class="text-[11px] font-black px-2 py-0.5 rounded ${cls}">${p}</span>`;
+                }).join(' ');
+
+                // 작업유형/특이사항 배지
+                const noteBadges = item.notes.map(n => 
+                    `<span class="text-[10px] font-bold bg-rose-50 text-rose-600 border border-rose-200 px-1.5 py-0.5 rounded">${n}</span>`
+                ).join(' ');
+
+                // 기사 선택 옵션
+                const driverOptions = drivers.map(drv => 
+                    `<option value="${drv}" ${item.driver === drv ? 'selected' : ''}>${drv}</option>`
+                ).join('');
+
+                const isAssigned = item.driver !== '미배정';
+
+                return `
+                    <div class="bg-white p-4 rounded-2xl shadow-sm border-l-4 ${isAssigned ? 'border-blue-600' : 'border-amber-400'}">
+                        <div class="flex justify-between items-start gap-2">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="text-xs font-black text-slate-400">#${idx + 1}</span>
+                                ${prodBadges}
+                                ${noteBadges}
+                            </div>
+                            <span class="text-[11px] font-mono bg-slate-100 text-slate-600 px-2 py-0.5 rounded shrink-0">
+                                ${item.orderNums.join(', ')}
+                            </span>
+                        </div>
+
+                        <div class="mt-2 flex justify-between items-center gap-2">
+                            <p onclick="focusOnMap('${item.id}')" class="text-base font-black text-slate-800 cursor-pointer hover:text-blue-600">
+                                ${item.address}
+                            </p>
+                            <button onclick="openKakaoMapApp('${item.address}')" class="text-[11px] bg-slate-100 text-slate-600 px-2.5 py-1 rounded-lg font-bold shrink-0">
+                                길찾기
+                            </button>
+                        </div>
+
+                        <div class="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold text-slate-500">담당 기사 배정:</span>
+                            <select onchange="assignDriver('${item.id}', this.value)" 
+                                class="flex-1 max-w-[160px] p-2 rounded-xl text-xs font-black border outline-none
+                                ${isAssigned ? 'bg-blue-50 border-blue-200 text-blue-800' : 'bg-amber-50 border-amber-200 text-amber-800'}">
+                                ${driverOptions}
+                            </select>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // 기사 배정 변경
+        function assignDriver(id, driverName) {
+            const target = deliveries.find(d => d.id === id);
+            if (target) {
+                target.driver = driverName;
+                saveToStorage();
+                renderDriverTabs();
+                renderList();
+            }
+        }
+
+        // 새 기사 추가
+        function addDriver() {
+            const name = prompt('추가할 기사님 성함을 입력하세요 (예: 정기사)');
+            if (name && name.trim()) {
+                const trimmed = name.trim();
+                if (!drivers.includes(trimmed)) {
+                    drivers.push(trimmed);
+                    saveToStorage();
+                    renderAll();
+                }
+            }
+        }
+
+        // 카카오맵 장소 키워드 검색으로 마커 표시 (아파트 단지명 완벽 지원)
+        function renderMarkers() {
+            if (!map || !ps) return;
+
+            markers.forEach(m => m.setMap(null));
+            infowindows.forEach(iw => iw.close());
+            markers = [];
+            infowindows = [];
+            bounds = new kakao.maps.LatLngBounds();
+
+            const filtered = selectedDriverFilter === '전체' 
+                ? deliveries 
+                : deliveries.filter(d => d.driver === selectedDriverFilter);
+
+            let searchedCount = 0;
+
+            filtered.forEach(item => {
+                // 단지명 정확도를 높이기 위해 대구/경북 권역 힌트 보강
+                let searchQuery = item.address;
+                if (!/(대구|구미|거창|경북|경남)/.test(searchQuery)) {
+                    // 옥계, 산동, 구평, 남통, 봉곡, 인동, 공단, 문성 등은 구미 권역
+                    if (/(옥계|산동|구평|남통|봉곡|인동|공단|문성|우미린)/.test(searchQuery)) {
+                        searchQuery = '구미 ' + searchQuery;
+                    } else {
+                        searchQuery = '대구 ' + searchQuery;
+                    }
+                }
+
+                ps.keywordSearch(searchQuery, function(data, status) {
+                    searchedCount++;
+                    if (status === kakao.maps.services.Status.OK && data.length > 0) {
+                        const coords = new kakao.maps.LatLng(data[0].y, data[0].x);
+                        item.lat = data[0].y;
+                        item.lng = data[0].x;
+
+                        // 제품군별 마커 색상 (SVG 데이터 URL)
+                        let pinColor = '#10b981'; // 기본 녹색
+                        if (item.products.length > 1) pinColor = '#9333ea'; // 복합 보라
+                        else if (item.products[0] === '인덕션') pinColor = '#f97316'; // 주황
+                        else if (item.products[0] === '정수기') pinColor = '#3b82f6'; // 파랑
+                        else if (item.products[0] === 'TV') pinColor = '#ef4444'; // 빨강
+
+                        const svgMarker = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`
+                            <svg xmlns="http://www.w3.org/2000/svg" width="28" height="36" viewBox="0 0 28 36">
+                                <path fill="${pinColor}" stroke="#ffffff" stroke-width="2" d="M14 1C6.8 1 1 6.8 1 14c0 9.8 13 21 13 21s13-11.2 13-21c0-7.2-5.8-13-13-13z"/>
+                                <circle cx="14" cy="14" r="5" fill="#ffffff"/>
+                            </svg>
+                        `)}`;
+
+                        const markerImage = new kakao.maps.MarkerImage(svgMarker, new kakao.maps.Size(28, 36));
+                        const marker = new kakao.maps.Marker({
+                            map: map,
+                            position: coords,
+                            image: markerImage
+                        });
+
+                        const iwContent = `
+                            <div style="padding:8px 10px; font-size:12px; min-width:150px;">
+                                <div style="font-weight:900; color:#1e293b;">${item.address}</div>
+                                <div style="color:#2563eb; font-weight:700; margin-top:2px;">${item.products.join('+')} (${item.driver})</div>
+                                <div style="color:#64748b; font-size:10px; margin-top:2px;">${item.orderNums.join(', ')}</div>
+                            </div>
+                        `;
+                        const infowindow = new kakao.maps.InfoWindow({ content: iwContent });
+
+                        kakao.maps.event.addListener(marker, 'click', function() {
+                            infowindows.forEach(iw => iw.close());
+                            infowindow.open(map, marker);
+                        });
+
+                        markers.push(marker);
+                        infowindows.push(infowindow);
+                        bounds.extend(coords);
+
+                        if (searchedCount === filtered.length && markers.length > 0) {
+                            map.setBounds(bounds);
+                        }
+                    }
+                });
+            });
+        }
+
+        function focusOnMap(id) {
+            const item = deliveries.find(d => d.id === id);
+            if (item && item.lat && item.lng && map) {
+                const pos = new kakao.maps.LatLng(item.lat, item.lng);
+                map.setCenter(pos);
+                map.setLevel(4);
+                document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+
+        function fitMapBounds() {
+            if (map && bounds && markers.length > 0) {
+                map.setBounds(bounds);
+            }
+        }
+
+        function openKakaoMapApp(address) {
+            window.open(`https://map.kakao.com/link/search/${encodeURIComponent(address)}`, '_blank');
+        }
+
+        // 선택된 필터 기준 카톡 공유 문구 복사
+        function copyForKakao() {
+            const targetList = selectedDriverFilter === '전체'
+                ? deliveries
+                : deliveries.filter(d => d.driver === selectedDriverFilter);
+
+            if (targetList.length === 0) return alert('복사할 배차 내역이 없습니다.');
+
+            const header = selectedDriverFilter === '전체' 
+                ? `📋 [전체 배송 배차 목록 - 총 ${targetList.length}건]`
+                : `🚚 [${selectedDriverFilter} 배차 목록 - 총 ${targetList.length}건]`;
+
+            const body = targetList.map((item, i) => {
+                const prodStr = item.products.join('+');
+                const noteStr = item.notes.length > 0 ? ` (${item.notes.join(', ')})` : '';
+                const drvStr = selectedDriverFilter === '전체' ? ` [${item.driver}]` : '';
+                return `${i + 1}. ${item.address} / ${prodStr}${noteStr}${drvStr}\n   └ 납품번호: ${item.orderNums.join(', ')}`;
+            }).join('\n\n');
+
+            copyToClipboard(`${header}\n\n${body}`);
+        }
+
+        // 기사별로 그룹화하여 한 번에 전체 복사
+        function copyAllGroupedByDriver() {
+            if (deliveries.length === 0) return alert('배차 데이터가 없습니다.');
+
+            let result = [];
+            drivers.forEach(drv => {
+                const list = deliveries.filter(d => d.driver === drv);
+                if (list.length > 0) {
+                    const lines = list.map((item, i) => {
+                        const noteStr = item.notes.length > 0 ? ` (${item.notes.join(', ')})` : '';
+                        return `${i + 1}. ${item.address} / ${item.products.join('+')}${noteStr} [${item.orderNums.join(', ')}]`;
+                    }).join('\n');
+                    result.push(`🚚 [${drv} - ${list.length}건]\n${lines}`);
+                }
+            });
+
+            copyToClipboard(result.join('\n\n────────────\n\n'));
+        }
+
+        function copyToClipboard(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                alert('카톡 공유용 배차 문구가 클립보드에 복사되었습니다!\n카카오톡 채팅창에 붙여넣기(Ctrl+V / 길게 눌러 붙여넣기) 하세요.');
+            });
+        }
+
+        // 브라우저 자동 저장
+        function saveToStorage() {
+            localStorage.setItem('dispatch_deliveries', JSON.stringify(deliveries));
+            localStorage.setItem('dispatch_drivers', JSON.stringify(drivers));
+        }
+
+        function loadFromStorage() {
+            const savedDel = localStorage.getItem('dispatch_deliveries');
+            const savedDrv = localStorage.getItem('dispatch_drivers');
+            if (savedDrv) drivers = JSON.parse(savedDrv);
+            if (savedDel) {
+                deliveries = JSON.parse(savedDel);
+                renderAll();
+            }
+        }
+
+        function clearAllData() {
+            if (confirm('현재 입력된 배차 목록을 모두 초기화할까요?')) {
+                deliveries = [];
+                document.getElementById('rawText').value = '';
+                saveToStorage();
+                renderAll();
+            }
+        }
+
+        // 보내주신 실제 예시 데이터 로드
+        function loadSampleData() {
+            document.getElementById('rawText').value = `7377141054 정
+대구역 센트레빌더오페라
+7377142584 정
+스카이팔라스 4층
+7377142644 사전정
+학정청아람 
+7377149186 인
+학정효성해링턴플레이스
+7377142663 정철거
+대현이편한 
+
+거창 1
+거창읍 거창김천 주공아파트 정
+7376292863
+
+7375916480 정
+옥계 신나리아파트
+7375918424
+7375916512 인정
+산동 호반써밋엘리트시티 
+7375918470 정
+구평 영무예다음 2차
+7375918477 인
+남통 이편한세상 
+7375918510 후드일체형사전방문
+옥계 현진에버빌엠파이어 
+7375920526 정 재설치
+봉곡 2차 아이파크
+7375920529 정 철거
+인동 7단지부영아파트
+7375921282 인
+공단 강변뉴타운효성해링턴
+7375921298 정
+문성 태완노블리안
+8690097283
+7375921247 인 회수교환
+산동 호반써밋엘리트시티 
+8690101115 
+회수만(교환건 2차배차에 나온다고함)
+우미린센트럴파크
+
+동구 3
+연경동 LH뉴웰시티 정
+7372898643
+
+봉무동  이시아폴리스더샾 정
+7372898695
+
+방촌동  우방강촌마을 인
+7372898639`;
+        }
+    </script>
+</body>
+</html>
